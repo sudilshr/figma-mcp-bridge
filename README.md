@@ -125,6 +125,10 @@ With the current write surface, an agent can build a basic slide deck in a new e
 Component promote + instance create are supported (`create_component`, `create_component_from_node`, `create_components_from_nodes`, `create_instance`). Still not supported: component sets/variants authoring, variables/styles authoring, per-segment text styling, and vector boolean operations.
 
 
+### Plugin version in UI
+
+The plugin panel shows **`v0.1.2+components`** (window title + badge). If you still see no version stamp / an older build, re-import the plugin from `plugin/manifest.json` after `npm run build` in `plugin/`.
+
 ### Components (this fork)
 
 These tools use the Figma Plugin API (`createComponent`, `createComponentFromNode`, `ComponentNode.createInstance`):

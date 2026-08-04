@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import hoppLogo from "./assets/hopp-logo.png";
+import { PLUGIN_BUILD_LABEL, PLUGIN_VERSION, PLUGIN_FEATURES } from "../version";
 
 type RequestType =
   | "get_document"
@@ -49,6 +50,8 @@ type PluginStatus = {
   fileName: string;
   fileKey: string;
   selectionCount: number;
+  pluginVersion?: string;
+  pluginBuild?: string;
 };
 
 const WS_BASE_URL = "ws://localhost:1994/ws";
@@ -170,6 +173,13 @@ export default function App() {
     <div className="container">
       <div className="info-section">
         <div className="info-row">
+          <span className="info-label">Plugin:</span>
+          <span className="info-value version-value" title={PLUGIN_BUILD_LABEL}>
+            v{status.pluginVersion ?? PLUGIN_VERSION}
+            <span className="version-tag">{status.pluginBuild ?? PLUGIN_FEATURES}</span>
+          </span>
+        </div>
+        <div className="info-row">
           <span className="info-label">File:</span>
           <span className="info-value">{status.fileName}</span>
         </div>
@@ -180,9 +190,14 @@ export default function App() {
       </div>
 
       <div className="footer">
-        <div className={`badge ${connected ? "connected" : "disconnected"}`}>
-          <span className="dot" />
-          <span className="badge-text">{statusLabel}</span>
+        <div className="footer-left">
+          <div className={`badge ${connected ? "connected" : "disconnected"}`}>
+            <span className="dot" />
+            <span className="badge-text">{statusLabel}</span>
+          </div>
+          <div className="badge build-badge" title={`Build ${PLUGIN_BUILD_LABEL}`}>
+            <span className="badge-text">v{PLUGIN_BUILD_LABEL}</span>
+          </div>
         </div>
         <a
           href="https://www.gethopp.app/?ref=figma-mcp-bridge"

@@ -1,4 +1,5 @@
 import { serializeNode } from "./serializer";
+import { PLUGIN_BUILD_LABEL, PLUGIN_FEATURES, PLUGIN_VERSION } from "../version";
 
 type RequestType =
   | "get_document"
@@ -112,6 +113,9 @@ const sendStatus = () => {
       fileName: figma.root.name,
       fileKey: getFileKey(),
       selectionCount: figma.currentPage.selection.length,
+      pluginVersion: PLUGIN_VERSION,
+      pluginBuild: PLUGIN_FEATURES,
+      pluginBuildLabel: PLUGIN_BUILD_LABEL,
     },
   });
 };
@@ -2074,7 +2078,7 @@ const handleRequest = async (
   }
 };
 
-figma.showUI(__html__, { width: 320, height: 180 });
+figma.showUI(__html__, { width: 320, height: 210, title: `Figma MCP Bridge v${PLUGIN_BUILD_LABEL}` });
 sendStatus();
 
 figma.on("selectionchange", () => {
