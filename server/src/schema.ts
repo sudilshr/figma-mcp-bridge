@@ -640,6 +640,74 @@ export const createImageInput = z.object({
   fileKey: fileKeyField,
 });
 
+/** Create an empty Component (main component master). */
+export const createComponentInput = z.object({
+  name: z.string().optional().describe("Optional component name"),
+  parentId: createFigmaNodeIdSchema()
+    .optional()
+    .describe("Optional parent node ID to append the component into"),
+  x: z.number().optional().describe("Optional x position"),
+  y: z.number().optional().describe("Optional y position"),
+  width: z.number().positive().optional().describe("Component width (default 100)"),
+  height: z
+    .number()
+    .positive()
+    .optional()
+    .describe("Component height (default 100)"),
+  fillHex: createHexColorSchema()
+    .optional()
+    .describe("Optional solid fill color as hex"),
+  fillOpacity: z
+    .number()
+    .min(0)
+    .max(1)
+    .optional()
+    .describe("Optional solid fill opacity from 0 to 1"),
+  fileKey: fileKeyField,
+});
+
+/**
+ * Promote an existing frame/group/shape into a real Figma Component
+ * (figma.createComponentFromNode).
+ */
+export const createComponentFromNodeInput = z.object({
+  nodeId: createFigmaNodeIdSchema().describe(
+    "The scene node to promote to a Component (FRAME, GROUP, etc.). Already-COMPONENT nodes are returned as-is."
+  ),
+  name: z
+    .string()
+    .optional()
+    .describe("Optional name to assign to the resulting Component"),
+  fileKey: fileKeyField,
+});
+
+/** Batch-promote multiple nodes to Components. */
+export const createComponentsFromNodesInput = z.object({
+  nodeIds: z
+    .array(createFigmaNodeIdSchema())
+    .min(1)
+    .describe(
+      "List of scene node IDs to promote to Components. Already-COMPONENT nodes are skipped (reported as alreadyComponent)."
+    ),
+  fileKey: fileKeyField,
+});
+
+/**
+ * Create an Instance of a Component (or the default variant of a Component Set).
+ */
+export const createInstanceInput = z.object({
+  componentId: createFigmaNodeIdSchema().describe(
+    "ID of a COMPONENT or COMPONENT_SET. For sets, the default variant is used."
+  ),
+  name: z.string().optional().describe("Optional instance name"),
+  parentId: createFigmaNodeIdSchema()
+    .optional()
+    .describe("Optional parent node ID to append the instance into"),
+  x: z.number().optional().describe("Optional x position"),
+  y: z.number().optional().describe("Optional y position"),
+  fileKey: fileKeyField,
+});
+
 export const toolInputSchemas = {
   get_document: z.object({
     fileKey: fileKeyField,
@@ -773,6 +841,17 @@ export const toolInputSchemas = {
   create_shape: createShapeInput,
 
   create_image: createImageInput,
+
+  create_component: createComponentInput.refine(
+    (value) => value.fillOpacity === undefined || value.fillHex !== undefined,
+    "fillHex is required when fillOpacity is provided"
+  ),
+
+  create_component_from_node: createComponentFromNodeInput,
+
+  create_components_from_nodes: createComponentsFromNodesInput,
+
+  create_instance: createInstanceInput,
 
   duplicate_nodes: z.object({
     nodeIds: z
@@ -938,6 +1017,16 @@ const rpcToArgs: Record<
   create_text: (_nodeIds, params) => ({ ...params }),
   create_shape: (_nodeIds, params) => ({ ...params }),
   create_image: (_nodeIds, params) => ({ ...params }),
+  create_component: (_nodeIds, params) => ({ ...params }),
+  create_component_from_node: (nodeIds, params) => ({
+    ...params,
+    nodeId: params?.nodeId ?? nodeIds?.[0],
+  }),
+  create_components_from_nodes: (nodeIds, params) => ({
+    ...params,
+    nodeIds: (params?.nodeIds as string[] | undefined) ?? nodeIds,
+  }),
+  create_instance: (_nodeIds, params) => ({ ...params }),
   duplicate_nodes: (nodeIds, params) => ({ nodeIds, ...params }),
   reparent_nodes: (nodeIds, params) => ({ nodeIds, ...params }),
   group_nodes: (nodeIds, params) => ({ nodeIds, ...params }),

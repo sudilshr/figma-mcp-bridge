@@ -8,6 +8,10 @@ import type { Node } from "./node.js";
 import {
   createFrameInput,
   createImageInput,
+  createComponentInput,
+  createComponentFromNodeInput,
+  createComponentsFromNodesInput,
+  createInstanceInput,
   createShapeShape,
   createTextShape,
   createShapeInput,
@@ -421,6 +425,78 @@ export function registerTools(
           isError: true,
         };
       }
+    }
+  );
+
+  server.tool(
+    "create_component",
+    "Create a new empty Component (main component master), optionally inside a parent. You can set name, size, position, and a solid fill. When multiple files are connected, specify fileKey.",
+    createComponentInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.create_component, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("create_component", undefined, params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "create_component_from_node",
+    "Promote an existing frame/group/shape into a real Figma Component (Plugin API createComponentFromNode). Already-COMPONENT nodes are returned unchanged. Cannot convert INSTANCE or COMPONENT_SET. When multiple files are connected, specify fileKey.",
+    createComponentFromNodeInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(
+        toolInputSchemas.create_component_from_node,
+        args
+      );
+      if (!parsed.success) return parsed.error;
+      const { fileKey, nodeId, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams(
+          "create_component_from_node",
+          [nodeId],
+          { nodeId, ...params },
+          fileKey
+        )
+      );
+    }
+  );
+
+  server.tool(
+    "create_components_from_nodes",
+    "Batch-promote multiple frames/groups into real Figma Components. Already-COMPONENT nodes are reported as alreadyComponent and left alone. Returns per-node results. When multiple files are connected, specify fileKey.",
+    createComponentsFromNodesInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(
+        toolInputSchemas.create_components_from_nodes,
+        args
+      );
+      if (!parsed.success) return parsed.error;
+      const { fileKey, nodeIds } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams(
+          "create_components_from_nodes",
+          nodeIds,
+          { nodeIds },
+          fileKey
+        )
+      );
+    }
+  );
+
+  server.tool(
+    "create_instance",
+    "Create an Instance of a Component (or the default variant of a Component Set). Optionally set name, parent, and position. When multiple files are connected, specify fileKey.",
+    createInstanceInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.create_instance, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("create_instance", undefined, params, fileKey)
+      );
     }
   );
 

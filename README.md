@@ -95,6 +95,10 @@ If you want to know more about how it works, read the [How it works](#how-it-wor
 | `create_text` | Create a new text node |
 | `create_shape` | Create a rectangle, ellipse, or line |
 | `create_image` | Create an image-backed rectangle from a local path, URL, or data URI |
+| `create_component` | Create a new empty Component (main component master) |
+| `create_component_from_node` | Promote a frame/group/shape into a real Figma Component |
+| `create_components_from_nodes` | Batch-promote multiple nodes into Components |
+| `create_instance` | Create an Instance of a Component (or default variant of a set) |
 | `duplicate_nodes` | Duplicate nodes in place |
 | `reparent_nodes` | Move nodes into another parent |
 | `group_nodes` | Wrap a list of nodes (sharing a parent) in a new group |
@@ -118,7 +122,21 @@ All tools accept an optional `fileKey` parameter when multiple Figma files are c
 
 With the current write surface, an agent can build a basic slide deck in a new empty Figma file: create slide frames, style titles and body copy, lay out rectangles/ellipses/lines for cards and dividers, duplicate slide templates, reparent content into the right frame, and adjust common geometry/visual properties — including solid/gradient paints, shadows and blurs, stroke geometry, and auto-layout configuration.
 
-The current version is intentionally limited — no components/instances, no variables/styles authoring, no per-segment text styling, and no vector boolean operations yet.
+Component promote + instance create are supported (`create_component`, `create_component_from_node`, `create_components_from_nodes`, `create_instance`). Still not supported: component sets/variants authoring, variables/styles authoring, per-segment text styling, and vector boolean operations.
+
+
+### Components (this fork)
+
+These tools use the Figma Plugin API (`createComponent`, `createComponentFromNode`, `ComponentNode.createInstance`):
+
+1. **Build UI as frames** with the existing `create_*` tools (or hand-drawn masters).
+2. **`create_component_from_node`** (or batch `create_components_from_nodes`) to promote masters into real Components.
+3. **`create_instance`** to place linked instances (optional parent / x / y).
+
+Notes:
+- `INSTANCE` and `COMPONENT_SET` cannot be promoted — detach instances first if needed.
+- Nodes that are already `COMPONENT` are left alone and reported as `alreadyComponent: true`.
+- Requires the plugin open in the **design editor** (not Dev Mode), same as other write tools.
 
 ## Local development
 

@@ -22,6 +22,10 @@ type RequestType =
   | "create_text"
   | "create_shape"
   | "create_image"
+  | "create_component"
+  | "create_component_from_node"
+  | "create_components_from_nodes"
+  | "create_instance"
   | "duplicate_nodes"
   | "reparent_nodes"
   | "group_nodes"
@@ -358,6 +362,10 @@ const EDIT_REQUEST_TYPES = new Set<RequestType>([
   "create_text",
   "create_shape",
   "create_image",
+  "create_component",
+  "create_component_from_node",
+  "create_components_from_nodes",
+  "create_instance",
   "duplicate_nodes",
   "reparent_nodes",
   "group_nodes",
@@ -1476,6 +1484,245 @@ const handleRequest = async (
             width: node.width,
             height: node.height,
             imageHash: image.hash,
+          },
+        };
+      }
+      case "create_component": {
+        const params = request.params ?? {};
+        const component = figma.createComponent();
+
+        if (typeof params.name === "string") {
+          component.name = params.name;
+        }
+
+        const width = typeof params.width === "number" ? params.width : 100;
+        const height = typeof params.height === "number" ? params.height : 100;
+        component.resize(width, height);
+
+        if (typeof params.fillHex === "string") {
+          const fillOpacity =
+            typeof params.fillOpacity === "number" ? params.fillOpacity : undefined;
+          setSolidFill(component, params.fillHex, fillOpacity);
+        }
+
+        await appendToParentIfProvided(component, params.parentId);
+        positionNode(component, params.x, params.y);
+
+        return {
+          type: request.type,
+          requestId: request.requestId,
+          data: {
+            nodeId: component.id,
+            nodeName: component.name,
+            nodeType: component.type,
+            parentId: component.parent?.id,
+            x: component.x,
+            y: component.y,
+            width: component.width,
+            height: component.height,
+          },
+        };
+      }
+      case "create_component_from_node": {
+        const params = request.params ?? {};
+        const nodeId =
+          typeof params.nodeId === "string"
+            ? params.nodeId
+            : request.nodeIds?.[0];
+        if (typeof nodeId !== "string") {
+          throw new Error("nodeId is required for create_component_from_node");
+        }
+
+        const node = await getSceneNodeById(nodeId);
+
+        if (node.type === "COMPONENT") {
+          if (typeof params.name === "string") {
+            node.name = params.name;
+          }
+          return {
+            type: request.type,
+            requestId: request.requestId,
+            data: {
+              nodeId: node.id,
+              nodeName: node.name,
+              nodeType: node.type,
+              alreadyComponent: true,
+              parentId: node.parent?.id,
+              x: node.x,
+              y: node.y,
+              width: node.width,
+              height: node.height,
+            },
+          };
+        }
+
+        if (node.type === "INSTANCE") {
+          throw new Error(
+            `Cannot convert INSTANCE to a Component (${nodeId}). Detach the instance first, or promote the main component.`
+          );
+        }
+        if (node.type === "COMPONENT_SET") {
+          throw new Error(
+            `Node is already a COMPONENT_SET (${nodeId}); cannot re-promote.`
+          );
+        }
+
+        // createComponentFromNode replaces the source node with a Component.
+        const component = figma.createComponentFromNode(node);
+        if (typeof params.name === "string") {
+          component.name = params.name;
+        }
+
+        return {
+          type: request.type,
+          requestId: request.requestId,
+          data: {
+            nodeId: component.id,
+            nodeName: component.name,
+            nodeType: component.type,
+            sourceNodeId: nodeId,
+            alreadyComponent: false,
+            parentId: component.parent?.id,
+            x: component.x,
+            y: component.y,
+            width: component.width,
+            height: component.height,
+          },
+        };
+      }
+      case "create_components_from_nodes": {
+        const params = request.params ?? {};
+        const nodeIds: string[] = Array.isArray(params.nodeIds)
+          ? (params.nodeIds as unknown[]).filter(
+              (id): id is string => typeof id === "string"
+            )
+          : Array.isArray(request.nodeIds)
+            ? request.nodeIds
+            : [];
+
+        if (nodeIds.length === 0) {
+          throw new Error(
+            "nodeIds is required for create_components_from_nodes"
+          );
+        }
+
+        const results: Array<Record<string, unknown>> = [];
+
+        for (const sourceNodeId of nodeIds) {
+          try {
+            const node = await getSceneNodeById(sourceNodeId);
+
+            if (node.type === "COMPONENT") {
+              results.push({
+                sourceNodeId,
+                nodeId: node.id,
+                nodeName: node.name,
+                nodeType: node.type,
+                alreadyComponent: true,
+                ok: true,
+              });
+              continue;
+            }
+
+            if (node.type === "INSTANCE") {
+              results.push({
+                sourceNodeId,
+                ok: false,
+                error:
+                  "Cannot convert INSTANCE to a Component. Detach first or use the main component.",
+              });
+              continue;
+            }
+
+            if (node.type === "COMPONENT_SET") {
+              results.push({
+                sourceNodeId,
+                ok: false,
+                error: "Node is already a COMPONENT_SET",
+              });
+              continue;
+            }
+
+            const component = figma.createComponentFromNode(node);
+            results.push({
+              sourceNodeId,
+              nodeId: component.id,
+              nodeName: component.name,
+              nodeType: component.type,
+              alreadyComponent: false,
+              ok: true,
+            });
+          } catch (err) {
+            results.push({
+              sourceNodeId,
+              ok: false,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+
+        const promoted = results.filter(
+          (r) => r.ok === true && r.alreadyComponent !== true
+        ).length;
+        const skipped = results.filter((r) => r.alreadyComponent === true).length;
+        const failed = results.filter((r) => r.ok === false).length;
+
+        return {
+          type: request.type,
+          requestId: request.requestId,
+          data: {
+            total: nodeIds.length,
+            promoted,
+            skippedAlreadyComponent: skipped,
+            failed,
+            results,
+          },
+        };
+      }
+      case "create_instance": {
+        const params = request.params ?? {};
+        if (typeof params.componentId !== "string") {
+          throw new Error("componentId is required for create_instance");
+        }
+
+        const source = await figma.getNodeByIdAsync(params.componentId);
+        if (!source) {
+          throw new Error(`Component not found: ${params.componentId}`);
+        }
+
+        let main: ComponentNode;
+        if (source.type === "COMPONENT") {
+          main = source;
+        } else if (source.type === "COMPONENT_SET") {
+          main = source.defaultVariant;
+        } else {
+          throw new Error(
+            `componentId must be a COMPONENT or COMPONENT_SET, got ${source.type}`
+          );
+        }
+
+        const instance = main.createInstance();
+        if (typeof params.name === "string") {
+          instance.name = params.name;
+        }
+
+        await appendToParentIfProvided(instance, params.parentId);
+        positionNode(instance, params.x, params.y);
+
+        return {
+          type: request.type,
+          requestId: request.requestId,
+          data: {
+            nodeId: instance.id,
+            nodeName: instance.name,
+            nodeType: instance.type,
+            mainComponentId: main.id,
+            mainComponentName: main.name,
+            parentId: instance.parent?.id,
+            x: instance.x,
+            y: instance.y,
+            width: instance.width,
+            height: instance.height,
           },
         };
       }
