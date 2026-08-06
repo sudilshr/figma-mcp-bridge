@@ -31,6 +31,17 @@ import {
   ungroupNodeInput,
   setTextPropertiesShape,
   setTextPropertiesInput,
+  upsertVariableCollectionInput,
+  deleteVariableCollectionInput,
+  addVariableModeInput,
+  renameVariableModeInput,
+  removeVariableModeInput,
+  upsertVariableInput,
+  setVariableValuesInput,
+  deleteVariableInput,
+  bindVariableInput,
+  unbindVariableInput,
+  importVariablesInput,
   toolInputSchemas,
 } from "./schema.js";
 import type { BridgeResponse } from "./types.js";
@@ -197,6 +208,192 @@ export function registerTools(
     async ({ fileKey }): Promise<ToolResult> => {
       return renderResponse(() =>
         node.send("get_variable_defs", undefined, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "upsert_variable_collection",
+    "Create or update a local variable collection. Match by collectionId or name. Optionally ensure modes exist (first mode renames the default on create). Returns collection id, modes, and variableIds. When multiple files are connected, specify fileKey.",
+    upsertVariableCollectionInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(
+        toolInputSchemas.upsert_variable_collection,
+        args
+      );
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams(
+          "upsert_variable_collection",
+          undefined,
+          params,
+          fileKey
+        )
+      );
+    }
+  );
+
+  server.tool(
+    "delete_variable_collection",
+    "Delete a local variable collection and all of its variables. Destructive — requires confirm: true. When multiple files are connected, specify fileKey.",
+    deleteVariableCollectionInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(
+        toolInputSchemas.delete_variable_collection,
+        args
+      );
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams(
+          "delete_variable_collection",
+          undefined,
+          params,
+          fileKey
+        )
+      );
+    }
+  );
+
+  server.tool(
+    "add_variable_mode",
+    "Add a mode to a variable collection (idempotent by mode name). Returns modeId. Subject to Figma plan mode limits. When multiple files are connected, specify fileKey.",
+    addVariableModeInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.add_variable_mode, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("add_variable_mode", undefined, params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "rename_variable_mode",
+    "Rename a mode on a variable collection. When multiple files are connected, specify fileKey.",
+    renameVariableModeInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(
+        toolInputSchemas.rename_variable_mode,
+        args
+      );
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("rename_variable_mode", undefined, params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "remove_variable_mode",
+    "Remove a mode from a variable collection. Destructive — requires confirm: true. Cannot remove the last mode. When multiple files are connected, specify fileKey.",
+    removeVariableModeInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(
+        toolInputSchemas.remove_variable_mode,
+        args
+      );
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("remove_variable_mode", undefined, params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "upsert_variable",
+    "Create or update a local variable (COLOR, FLOAT, STRING, BOOLEAN). Upsert by variableId or by name within collectionId. Set valuesByMode with modeId or modeName keys; COLOR accepts hex (#RGB/#RRGGBB/#RRGGBBAA) or {r,g,b,a}. Returns variable and mode ids. When multiple files are connected, specify fileKey.",
+    upsertVariableInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.upsert_variable, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("upsert_variable", undefined, params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "set_variable_values",
+    "Set one or more mode values on an existing variable. Each entry needs modeId or modeName plus value. COLOR values: hex or RGBA object; aliases: {type:'VARIABLE_ALIAS', id}. When multiple files are connected, specify fileKey.",
+    setVariableValuesInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.set_variable_values, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("set_variable_values", undefined, params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "delete_variable",
+    "Delete a local variable. Destructive — requires confirm: true. When multiple files are connected, specify fileKey.",
+    deleteVariableInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.delete_variable, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("delete_variable", undefined, params, fileKey)
+      );
+    }
+  );
+
+  server.tool(
+    "bind_variable",
+    "Bind a variable to a node property. Supports VariableBindableNodeField/text fields (cornerRadius, itemSpacing, opacity, …) and fills/strokes (COLOR on SOLID paint index, default 0). When multiple files are connected, specify fileKey.",
+    bindVariableInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.bind_variable, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, nodeId, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams(
+          "bind_variable",
+          [nodeId],
+          { nodeId, ...params },
+          fileKey
+        )
+      );
+    }
+  );
+
+  server.tool(
+    "unbind_variable",
+    "Unbind a variable from a node property (same fields as bind_variable). When multiple files are connected, specify fileKey.",
+    unbindVariableInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.unbind_variable, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, nodeId, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams(
+          "unbind_variable",
+          [nodeId],
+          { nodeId, ...params },
+          fileKey
+        )
+      );
+    }
+  );
+
+  server.tool(
+    "import_variables",
+    "Bulk idempotent import of variable collections. Matches collections and variables by name; ensures modes exist; creates missing tokens and updates values. Prefer this for Continuity colour/spacing/radius primitives. Set dryRun:true to validate without writing. When multiple files are connected, specify fileKey.",
+    importVariablesInput.shape,
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.import_variables, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
+      return renderResponse(() =>
+        node.sendWithParams("import_variables", undefined, params, fileKey)
       );
     }
   );
