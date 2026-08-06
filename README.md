@@ -79,8 +79,19 @@ If you want to know more about how it works, read the [How it works](#how-it-wor
 | `upsert_variable` | Create or update COLOR/FLOAT/STRING/BOOLEAN variables + values |
 | `set_variable_values` | Set values for one or more modes on an existing variable |
 | `delete_variable` | Delete a variable (`confirm: true` required) |
-| `bind_variable` / `unbind_variable` | Bind variables to node fields or SOLID fills/strokes |
-| `import_variables` | Bulk idempotent import (match by collection/variable name) |
+| `bind_variable` / `unbind_variable` / `bind_variables` | Bind by id or name; bulk bind; fills/strokes/effect.*/layoutGrid.* |
+| `import_variables` / `export_variables` | Idempotent import + round-trip export JSON |
+| `get_bound_variables` | Read bindings + modes on a node |
+| `set_explicit_variable_mode` / `clear_explicit_variable_mode` | Light/Dark (etc.) on frames |
+| `find_variable_consumers` | Nodes using a variable |
+| `upsert_*_style` / `apply_*_style` / `delete_style` | Paint/text/effect/grid styles |
+| `create_page` / `rename_page` / `set_current_page` | Pages |
+| `find_nodes` | Query by name, type, or bound variable |
+| `set_constraints` / `set_layout_child_properties` / `set_layout_grids` | Layout |
+| `set_instance_properties` / `reset_instance_overrides` / `detach_instance` / `swap_instance` / `combine_as_variants` | Instances & variant sets |
+| `set_text_range` | Per-segment text styling |
+| `set_node_locked` / `set_clips_content` / `copy_properties` | Misc node ops |
+| `set_plugin_data` / `get_plugin_data` | Provenance / Continuity metadata |
 | `get_screenshot` | Export nodes as PNG/SVG/JPG/PDF (base64-encoded) |
 | `save_screenshots` | Export and save screenshots directly to the local filesystem |
 | `get_motion_styles` | List all available animation presets (beta) |
@@ -130,12 +141,12 @@ All tools accept an optional `fileKey` parameter when multiple Figma files are c
 
 With the current write surface, an agent can build a basic slide deck in a new empty Figma file: create slide frames, style titles and body copy, lay out rectangles/ellipses/lines for cards and dividers, duplicate slide templates, reparent content into the right frame, and adjust common geometry/visual properties — including solid/gradient paints, shadows and blurs, stroke geometry, and auto-layout configuration.
 
-Component promote + instance create are supported (`create_component`, `create_component_from_node`, `create_components_from_nodes`, `create_instance`). Variable authoring + binding is supported (see below). Still not supported: component sets/variants authoring, paint/text/effect **style** authoring, per-segment text styling, and vector boolean operations.
+Component promote, instances, and variant sets are supported (`create_component*`, `create_instance`, `combine_as_variants`, instance property/swap/detach tools). Variable authoring, binding, modes, styles, pages, find, and layout helpers are supported (see tables below). Still not supported: team library publish/subscribe, Enterprise extended collections, vector boolean operations, and full multiplayer awareness.
 
 
 ### Plugin version in UI
 
-The plugin panel shows **`v0.1.3+variables`** (window title + badge). If you still see no version stamp / an older build, re-import the plugin from `plugin/manifest.json` after `npm run build` in `plugin/`.
+The plugin panel shows **`v0.1.4+completeness`** (window title + badge). If you still see no version stamp / an older build, re-import the plugin from `plugin/manifest.json` after `npm run build` in `plugin/`.
 
 ### Components (this fork)
 
@@ -269,13 +280,66 @@ Bindable `field` values include geometry/layout (`width`, `height`, `itemSpacing
 
 Matching is by **collection name** and **variable name**. Existing tokens are updated; missing modes are added; types cannot change (clear error). Use `dryRun: true` to preview the plan. Re-import does not create duplicates.
 
+**Aliases by name** (semantic layers):
+
+```json
+{
+  "type": "VARIABLE_ALIAS",
+  "name": "color/blue-500",
+  "collectionName": "Primitives"
+}
+```
+
+**Apply Dark mode after import:**
+
+```json
+{
+  "collections": [/* … */],
+  "applyModes": [
+    {
+      "nodeId": "12:34",
+      "collectionName": "Continuity/Primitives",
+      "modeName": "Dark"
+    }
+  ]
+}
+```
+
+**Bulk bind by name:**
+
+```json
+{
+  "items": [
+    {
+      "nodeId": "12:34",
+      "field": "fills",
+      "variableName": "color/bg/primary",
+      "collectionName": "Continuity/Primitives"
+    },
+    {
+      "nodeId": "12:34",
+      "field": "cornerRadius",
+      "variableName": "radius/md"
+    }
+  ]
+}
+```
+
+#### Continuity checklist
+
+1. `import_variables` (primitives + semantic aliases by name)
+2. `get_bound_variables` / enriched `get_node` — audit existing binds
+3. `bind_variables` by name — wire components
+4. `set_explicit_variable_mode` — Light/Dark on frames
+5. Re-run import — no dups; `export_variables` for round-trip
+
 #### Tests
 
 ```bash
 cd server && npm test
 ```
 
-Covers hex→RGBA conversion, type coercion failures, mode resolution, idempotent import planning, deletion confirmation schemas, and bind field validation.
+Covers hex→RGBA conversion, type coercion failures, mode resolution, idempotent import planning, deletion confirmation schemas, bind field validation, and completeness tool schemas (modes, bulk bind, find, variants).
 
 ## Local development
 

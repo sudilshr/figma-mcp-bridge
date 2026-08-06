@@ -3,7 +3,7 @@ import { lookup } from "node:dns/promises";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
 import path from "node:path";
-import type { z } from "zod";
+import { z } from "zod";
 import type { Node } from "./node.js";
 import {
   createFrameInput,
@@ -44,8 +44,48 @@ import {
   importVariablesInput,
   toolInputSchemas,
 } from "./schema.js";
+import { completenessSchemas } from "./completeness-schema.js";
 import type { BridgeResponse } from "./types.js";
 import { Follower } from "./follower.js";
+
+/** MCP shape helper: ZodObject has .shape; ZodEffects (refine) does not. */
+function toolShape(schema: z.ZodTypeAny): z.ZodRawShape {
+  if (schema instanceof z.ZodObject) return schema.shape;
+  const def = schema._def as { schema?: z.ZodTypeAny };
+  if (def.schema instanceof z.ZodObject) return def.schema.shape;
+  // Nested refine (ZodEffects of ZodEffects)
+  if (def.schema && (def.schema as z.ZodTypeAny)._def) {
+    const inner = (def.schema as z.ZodEffects<z.ZodTypeAny>)._def.schema;
+    if (inner instanceof z.ZodObject) return inner.shape;
+  }
+  return {};
+}
+
+function registerParamTool(
+  server: McpServer,
+  node: Node,
+  name: string,
+  description: string,
+  schema: z.ZodTypeAny,
+  opts?: { nodeIdKey?: boolean; nodeIdsKey?: boolean }
+): void {
+  server.tool(name, description, toolShape(schema), async (args): Promise<ToolResult> => {
+    const parsed = parseToolInput(schema, args);
+    if (!parsed.success) return parsed.error;
+    const data = parsed.data as Record<string, unknown>;
+    const fileKey = data.fileKey as string | undefined;
+    const { fileKey: _fk, ...rest } = data;
+    let nodeIds: string[] | undefined;
+    if (opts?.nodeIdKey && typeof rest.nodeId === "string") {
+      nodeIds = [rest.nodeId as string];
+    } else if (opts?.nodeIdsKey && Array.isArray(rest.nodeIds)) {
+      nodeIds = rest.nodeIds as string[];
+    }
+    return renderResponse(() =>
+      node.sendWithParams(name, nodeIds, rest, fileKey)
+    );
+  });
+}
 
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
 const IMAGE_FETCH_TIMEOUT_MS = 15_000;
@@ -203,11 +243,14 @@ export function registerTools(
 
   server.tool(
     "get_variable_defs",
-    "Get all local variable definitions including variable collections, modes, and variable values. Variables are Figma's system for design tokens (colors, numbers, strings, booleans). When multiple files are connected, specify fileKey.",
+    "Get all local variable definitions including variable collections, modes, and variable values. Optional filters: collectionId/collectionName, namePrefix, resolvedType. When multiple files are connected, specify fileKey.",
     toolInputSchemas.get_variable_defs.shape,
-    async ({ fileKey }): Promise<ToolResult> => {
+    async (args): Promise<ToolResult> => {
+      const parsed = parseToolInput(toolInputSchemas.get_variable_defs, args);
+      if (!parsed.success) return parsed.error;
+      const { fileKey, ...params } = parsed.data;
       return renderResponse(() =>
-        node.send("get_variable_defs", undefined, fileKey)
+        node.sendWithParams("get_variable_defs", undefined, params, fileKey)
       );
     }
   );
@@ -346,57 +389,172 @@ export function registerTools(
     }
   );
 
-  server.tool(
+  registerParamTool(
+    server,
+    node,
     "bind_variable",
-    "Bind a variable to a node property. Supports VariableBindableNodeField/text fields (cornerRadius, itemSpacing, opacity, …) and fills/strokes (COLOR on SOLID paint index, default 0). When multiple files are connected, specify fileKey.",
-    bindVariableInput.shape,
-    async (args): Promise<ToolResult> => {
-      const parsed = parseToolInput(toolInputSchemas.bind_variable, args);
-      if (!parsed.success) return parsed.error;
-      const { fileKey, nodeId, ...params } = parsed.data;
-      return renderResponse(() =>
-        node.sendWithParams(
-          "bind_variable",
-          [nodeId],
-          { nodeId, ...params },
-          fileKey
-        )
-      );
-    }
+    "Bind a variable to a node property by variableId or variableName. Fields: node/text, fills/strokes, effect.*, layoutGrid.*. Idempotent when already bound. When multiple files are connected, specify fileKey.",
+    toolInputSchemas.bind_variable,
+    { nodeIdKey: true }
   );
 
-  server.tool(
+  registerParamTool(
+    server,
+    node,
     "unbind_variable",
     "Unbind a variable from a node property (same fields as bind_variable). When multiple files are connected, specify fileKey.",
-    unbindVariableInput.shape,
-    async (args): Promise<ToolResult> => {
-      const parsed = parseToolInput(toolInputSchemas.unbind_variable, args);
-      if (!parsed.success) return parsed.error;
-      const { fileKey, nodeId, ...params } = parsed.data;
-      return renderResponse(() =>
-        node.sendWithParams(
-          "unbind_variable",
-          [nodeId],
-          { nodeId, ...params },
-          fileKey
-        )
-      );
-    }
+    toolInputSchemas.unbind_variable,
+    { nodeIdKey: true }
   );
 
-  server.tool(
+  registerParamTool(
+    server,
+    node,
     "import_variables",
-    "Bulk idempotent import of variable collections. Matches collections and variables by name; ensures modes exist; creates missing tokens and updates values. Prefer this for Continuity colour/spacing/radius primitives. Set dryRun:true to validate without writing. When multiple files are connected, specify fileKey.",
-    importVariablesInput.shape,
-    async (args): Promise<ToolResult> => {
-      const parsed = parseToolInput(toolInputSchemas.import_variables, args);
-      if (!parsed.success) return parsed.error;
-      const { fileKey, ...params } = parsed.data;
-      return renderResponse(() =>
-        node.sendWithParams("import_variables", undefined, params, fileKey)
-      );
-    }
+    "Bulk idempotent import of variable collections. Matches by name; supports VARIABLE_ALIAS by name; optional applyModes after import. Set dryRun:true to validate. When multiple files are connected, specify fileKey.",
+    toolInputSchemas.import_variables
   );
+
+  // Completeness tools (variables extras, styles, pages, instances, layout, …)
+  const completenessToolMeta: Record<
+    string,
+    { description: string; nodeIdKey?: boolean; nodeIdsKey?: boolean }
+  > = {
+    bind_variables: {
+      description:
+        "Bulk bind variables (by id or name) to many node fields. Returns per-item success/skip/error. Prefer over many bind_variable calls.",
+    },
+    export_variables: {
+      description:
+        "Export local variables as import_variables-compatible JSON (mode names as keys). Optional collection filter.",
+    },
+    get_bound_variables: {
+      description:
+        "Read boundVariables, explicit/resolved modes on a node (optionally inferredVariables).",
+      nodeIdKey: true,
+    },
+    set_explicit_variable_mode: {
+      description:
+        "Set Light/Dark (or any mode) on a node for a collection via setExplicitVariableModeForCollection.",
+      nodeIdKey: true,
+    },
+    clear_explicit_variable_mode: {
+      description: "Clear explicit variable mode for a collection on a node.",
+      nodeIdKey: true,
+    },
+    find_variable_consumers: {
+      description:
+        "Find nodes on the current page (or pageId) that bind a given variable.",
+    },
+    upsert_paint_style: {
+      description: "Create or update a local paint style (by name or styleId).",
+    },
+    upsert_text_style: {
+      description: "Create or update a local text style.",
+    },
+    upsert_effect_style: {
+      description: "Create or update a local effect style.",
+    },
+    upsert_grid_style: {
+      description: "Create or update a local grid style.",
+    },
+    apply_paint_style: {
+      description: "Apply a paint style to a node's fill or stroke.",
+      nodeIdKey: true,
+    },
+    apply_text_style: {
+      description: "Apply a text style to a TEXT node.",
+      nodeIdKey: true,
+    },
+    apply_effect_style: {
+      description: "Apply an effect style to a node.",
+      nodeIdKey: true,
+    },
+    apply_grid_style: {
+      description: "Apply a grid style to a frame.",
+      nodeIdKey: true,
+    },
+    delete_style: {
+      description: "Delete a local style. Requires confirm: true.",
+    },
+    create_page: { description: "Create a new page; optional setCurrent." },
+    rename_page: { description: "Rename a page by pageId." },
+    set_current_page: { description: "Switch the current page." },
+    find_nodes: {
+      description:
+        "Find nodes by name, type, or bound variable. Faster type-only queries use findAllWithCriteria.",
+    },
+    set_constraints: {
+      description: "Set horizontal/vertical constraints on a node.",
+      nodeIdKey: true,
+    },
+    set_layout_child_properties: {
+      description:
+        "Set layoutGrow, layoutAlign, layoutPositioning, min/max size, layoutSizing on auto-layout children.",
+      nodeIdKey: true,
+    },
+    set_instance_properties: {
+      description: "Set component property values on an INSTANCE.",
+      nodeIdKey: true,
+    },
+    reset_instance_overrides: {
+      description: "Reset all overrides on an INSTANCE.",
+      nodeIdKey: true,
+    },
+    detach_instance: {
+      description: "Detach an INSTANCE into a plain frame/group.",
+      nodeIdKey: true,
+    },
+    swap_instance: {
+      description: "Swap an INSTANCE to a different COMPONENT.",
+      nodeIdKey: true,
+    },
+    combine_as_variants: {
+      description:
+        "Combine two or more COMPONENT nodes into a COMPONENT_SET (variants).",
+      nodeIdsKey: true,
+    },
+    set_text_range: {
+      description:
+        "Style a character range on a TEXT node (font, color, decoration, optional bound variable).",
+      nodeIdKey: true,
+    },
+    set_node_locked: {
+      description: "Lock or unlock a node.",
+      nodeIdKey: true,
+    },
+    set_clips_content: {
+      description: "Set clipsContent on a frame.",
+      nodeIdKey: true,
+    },
+    copy_properties: {
+      description:
+        "Copy fills/strokes/effects/opacity/cornerRadius from sourceNodeId to targetNodeId.",
+    },
+    set_plugin_data: {
+      description:
+        "Write pluginData or sharedPluginData (namespace default figma-mcp-bridge) for Continuity provenance.",
+      nodeIdKey: true,
+    },
+    get_plugin_data: {
+      description: "Read pluginData or sharedPluginData from a node.",
+      nodeIdKey: true,
+    },
+    set_layout_grids: {
+      description: "Replace layoutGrids on a frame.",
+      nodeIdKey: true,
+    },
+  };
+
+  for (const [name, meta] of Object.entries(completenessToolMeta)) {
+    const schema =
+      completenessSchemas[name as keyof typeof completenessSchemas];
+    if (!schema) continue;
+    registerParamTool(server, node, name, meta.description, schema, {
+      nodeIdKey: meta.nodeIdKey,
+      nodeIdsKey: meta.nodeIdsKey,
+    });
+  }
 
   server.tool(
     "get_screenshot",

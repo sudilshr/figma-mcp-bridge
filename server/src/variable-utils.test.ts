@@ -451,7 +451,7 @@ describe("variable tool schemas", () => {
 });
 
 describe("binding field coverage (schema)", () => {
-  it("includes spacing, radius, and paint bind targets used by Continuity", () => {
+  it("includes spacing, radius, paint, effect, and grid bind targets", () => {
     for (const field of [
       "itemSpacing",
       "paddingTop",
@@ -460,6 +460,9 @@ describe("binding field coverage (schema)", () => {
       "opacity",
       "fills",
       "strokes",
+      "effect.color",
+      "effect.radius",
+      "layoutGrid.gutterSize",
     ] as const) {
       const result = toolInputSchemas.bind_variable.safeParse({
         nodeId: "10:20",
@@ -468,5 +471,74 @@ describe("binding field coverage (schema)", () => {
       });
       assert.equal(result.success, true, `expected field ${field} to be valid`);
     }
+  });
+
+  it("accepts bind by variableName and bulk bind_variables", () => {
+    assert.equal(
+      toolInputSchemas.bind_variable.safeParse({
+        nodeId: "1:2",
+        field: "fills",
+        variableName: "color/bg",
+        collectionName: "Primitives",
+      }).success,
+      true
+    );
+    assert.equal(
+      validateRpc("bind_variables", undefined, {
+        items: [
+          {
+            nodeId: "1:2",
+            field: "cornerRadius",
+            variableName: "radius/md",
+          },
+        ],
+      }).error,
+      null
+    );
+  });
+
+  it("validates mode tools and completeness schemas via validateRpc", () => {
+    assert.equal(
+      validateRpc("set_explicit_variable_mode", ["1:2"], {
+        collectionName: "Primitives",
+        modeName: "Dark",
+      }).error,
+      null
+    );
+    assert.equal(
+      validateRpc("get_bound_variables", ["1:2"], {}).error,
+      null
+    );
+    assert.equal(
+      validateRpc("export_variables", undefined, {
+        collectionName: "Primitives",
+      }).error,
+      null
+    );
+    assert.equal(
+      validateRpc("find_nodes", undefined, {
+        nameContains: "Card",
+        types: ["FRAME", "COMPONENT"],
+      }).error,
+      null
+    );
+    assert.equal(
+      validateRpc("combine_as_variants", ["1:2", "1:3"], {
+        name: "Button",
+      }).error,
+      null
+    );
+    assert.equal(
+      validateRpc("delete_style", undefined, {
+        styleId: "S:1",
+        confirm: true,
+      }).error,
+      null
+    );
+    assert.ok(
+      validateRpc("delete_style", undefined, {
+        styleId: "S:1",
+      }).error
+    );
   });
 });
