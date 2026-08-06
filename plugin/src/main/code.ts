@@ -4,6 +4,14 @@ import {
   handleVariableRequest,
   type VariableRequestType,
 } from "./variables";
+import {
+  handleStyleRequest,
+  type StyleRequestType,
+} from "./styles-tools";
+import {
+  handleExtraRequest,
+  type ExtraRequestType,
+} from "./extra-tools";
 
 type RequestType =
   | "get_document"
@@ -45,7 +53,9 @@ type RequestType =
   | "apply_manual_keyframe_track"
   | "remove_manual_keyframe_track"
   | "set_timeline_duration"
-  | VariableRequestType;
+  | VariableRequestType
+  | StyleRequestType
+  | ExtraRequestType;
 
 type ServerRequestParams = Record<string, unknown> & {
   format?: "PNG" | "SVG" | "JPG" | "PDF";
@@ -395,7 +405,36 @@ const EDIT_REQUEST_TYPES = new Set<RequestType>([
   "delete_variable",
   "bind_variable",
   "unbind_variable",
+  "bind_variables",
   "import_variables",
+  // export_variables / get_bound_variables / find_* / get_plugin_data are read-only
+  "set_explicit_variable_mode",
+  "clear_explicit_variable_mode",
+  "upsert_paint_style",
+  "upsert_text_style",
+  "upsert_effect_style",
+  "upsert_grid_style",
+  "apply_paint_style",
+  "apply_text_style",
+  "apply_effect_style",
+  "apply_grid_style",
+  "delete_style",
+  "create_page",
+  "rename_page",
+  "set_current_page",
+  "set_constraints",
+  "set_layout_child_properties",
+  "set_instance_properties",
+  "reset_instance_overrides",
+  "detach_instance",
+  "swap_instance",
+  "combine_as_variants",
+  "set_text_range",
+  "set_node_locked",
+  "set_clips_content",
+  "copy_properties",
+  "set_plugin_data",
+  "set_layout_grids",
 ]);
 
 const requireEditorMode = (toolName: RequestType): void => {
@@ -570,8 +609,30 @@ const handleRequest = async (
         };
       }
       case "get_variable_defs": {
-        const collections =
+        const params = request.params ?? {};
+        const collectionName =
+          typeof params.collectionName === "string"
+            ? params.collectionName
+            : undefined;
+        const collectionId =
+          typeof params.collectionId === "string"
+            ? params.collectionId
+            : undefined;
+        const namePrefix =
+          typeof params.namePrefix === "string" ? params.namePrefix : undefined;
+        const resolvedType =
+          typeof params.resolvedType === "string"
+            ? params.resolvedType
+            : undefined;
+
+        let collections =
           await figma.variables.getLocalVariableCollectionsAsync();
+        if (collectionId) {
+          collections = collections.filter((c) => c.id === collectionId);
+        } else if (collectionName) {
+          collections = collections.filter((c) => c.name === collectionName);
+        }
+
         const variableData = await Promise.all(
           collections.map(async (collection) => {
             const variables = await Promise.all(
@@ -588,10 +649,19 @@ const handleRequest = async (
               })),
               variables: variables
                 .filter((v): v is Variable => v !== null)
+                .filter((v) =>
+                  namePrefix ? v.name.startsWith(namePrefix) : true
+                )
+                .filter((v) =>
+                  resolvedType ? v.resolvedType === resolvedType : true
+                )
                 .map((variable) => ({
                   id: variable.id,
                   name: variable.name,
                   resolvedType: variable.resolvedType,
+                  description: variable.description,
+                  scopes: variable.scopes,
+                  codeSyntax: variable.codeSyntax,
                   valuesByMode: Object.fromEntries(
                     Object.entries(variable.valuesByMode).map(
                       ([modeId, value]) => [
@@ -2092,7 +2162,13 @@ const handleRequest = async (
       case "delete_variable":
       case "bind_variable":
       case "unbind_variable":
-      case "import_variables": {
+      case "bind_variables":
+      case "import_variables":
+      case "export_variables":
+      case "get_bound_variables":
+      case "set_explicit_variable_mode":
+      case "clear_explicit_variable_mode":
+      case "find_variable_consumers": {
         // validateRpc strips `nodeId` from params on the follower RPC path;
         // restore it from request.nodeIds when missing (bind/unbind).
         const params: Record<string, unknown> = {
@@ -2106,6 +2182,66 @@ const handleRequest = async (
           params.nodeId = request.nodeIds[0];
         }
         const data = await handleVariableRequest(request.type, params);
+        return {
+          type: request.type,
+          requestId: request.requestId,
+          data,
+        };
+      }
+      case "upsert_paint_style":
+      case "upsert_text_style":
+      case "upsert_effect_style":
+      case "upsert_grid_style":
+      case "apply_paint_style":
+      case "apply_text_style":
+      case "apply_effect_style":
+      case "apply_grid_style":
+      case "delete_style": {
+        const params: Record<string, unknown> = {
+          ...(request.params ?? {}),
+        };
+        if (
+          typeof params.nodeId !== "string" &&
+          request.nodeIds?.[0]
+        ) {
+          params.nodeId = request.nodeIds[0];
+        }
+        const data = await handleStyleRequest(request.type, params);
+        return {
+          type: request.type,
+          requestId: request.requestId,
+          data,
+        };
+      }
+      case "create_page":
+      case "rename_page":
+      case "set_current_page":
+      case "find_nodes":
+      case "set_constraints":
+      case "set_layout_child_properties":
+      case "set_instance_properties":
+      case "reset_instance_overrides":
+      case "detach_instance":
+      case "swap_instance":
+      case "combine_as_variants":
+      case "set_text_range":
+      case "set_node_locked":
+      case "set_clips_content":
+      case "copy_properties":
+      case "set_plugin_data":
+      case "get_plugin_data":
+      case "set_layout_grids": {
+        const params: Record<string, unknown> = {
+          ...(request.params ?? {}),
+        };
+        if (
+          typeof params.nodeId !== "string" &&
+          request.nodeIds?.[0]
+        ) {
+          params.nodeId = request.nodeIds[0];
+        }
+        // find_nodes is read-only but listed here for shared param restore
+        const data = await handleExtraRequest(request.type, params);
         return {
           type: request.type,
           requestId: request.requestId,

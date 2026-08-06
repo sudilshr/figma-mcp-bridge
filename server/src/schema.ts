@@ -1,4 +1,8 @@
 import { z } from "zod";
+import {
+  completenessSchemas,
+  completenessRpcToArgs,
+} from "./completeness-schema.js";
 
 /**
  * Figma node IDs:
@@ -163,6 +167,15 @@ const bindableNodeField = z.enum([
   "paragraphIndent",
   "fills",
   "strokes",
+  "effect.color",
+  "effect.radius",
+  "effect.spread",
+  "effect.offsetX",
+  "effect.offsetY",
+  "layoutGrid.sectionSize",
+  "layoutGrid.count",
+  "layoutGrid.offset",
+  "layoutGrid.gutterSize",
 ]);
 
 export const upsertVariableCollectionInput = z.object({
@@ -281,20 +294,44 @@ export const deleteVariableInput = z.object({
   fileKey: fileKeyField,
 });
 
-export const bindVariableInput = z.object({
-  nodeId: createFigmaNodeIdSchema().describe("Node to bind"),
-  field: bindableNodeField.describe(
-    "Node field (e.g. cornerRadius, itemSpacing) or fills/strokes for COLOR paints"
-  ),
-  variableId: z.string().min(1).describe("Variable ID to bind"),
-  paintIndex: z
-    .number()
-    .int()
-    .min(0)
-    .optional()
-    .describe("For fills/strokes: paint index (default 0)"),
-  fileKey: fileKeyField,
-});
+export const bindVariableInput = z
+  .object({
+    nodeId: createFigmaNodeIdSchema().describe("Node to bind"),
+    field: bindableNodeField.describe(
+      "Node field, fills/strokes, effect.*, or layoutGrid.*"
+    ),
+    variableId: z.string().min(1).optional().describe("Variable ID to bind"),
+    variableName: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("Variable name (alternative to variableId)"),
+    collectionId: z.string().optional(),
+    collectionName: z.string().optional(),
+    paintIndex: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe("For fills/strokes: paint index (default 0)"),
+    effectIndex: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe("For effect.* fields: effect index (default 0)"),
+    gridIndex: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe("For layoutGrid.* fields: grid index (default 0)"),
+    fileKey: fileKeyField,
+  })
+  .refine(
+    (v) => v.variableId !== undefined || v.variableName !== undefined,
+    "variableId or variableName is required"
+  );
 
 export const unbindVariableInput = z.object({
   nodeId: createFigmaNodeIdSchema().describe("Node to unbind"),
@@ -305,6 +342,8 @@ export const unbindVariableInput = z.object({
     .min(0)
     .optional()
     .describe("For fills/strokes: paint index (default 0)"),
+  effectIndex: z.number().int().min(0).optional(),
+  gridIndex: z.number().int().min(0).optional(),
   fileKey: fileKeyField,
 });
 
@@ -343,6 +382,18 @@ export const importVariablesInput = z.object({
     .boolean()
     .optional()
     .describe("When true, validate and return plan without mutating"),
+  applyModes: z
+    .array(
+      z.object({
+        nodeId: createFigmaNodeIdSchema(),
+        collectionId: z.string().optional(),
+        collectionName: z.string().optional(),
+        modeId: z.string().optional(),
+        modeName: z.string().optional(),
+      })
+    )
+    .optional()
+    .describe("Optional post-import mode applications on nodes"),
   fileKey: fileKeyField,
 });
 const textAlignHorizontal = z.enum(["LEFT", "CENTER", "RIGHT", "JUSTIFIED"]);
@@ -1041,6 +1092,19 @@ export const toolInputSchemas = {
   }),
 
   get_variable_defs: z.object({
+    collectionId: z.string().optional().describe("Filter to one collection ID"),
+    collectionName: z
+      .string()
+      .optional()
+      .describe("Filter to one collection by name"),
+    namePrefix: z
+      .string()
+      .optional()
+      .describe("Only variables whose name starts with this prefix"),
+    resolvedType: z
+      .enum(["COLOR", "FLOAT", "STRING", "BOOLEAN"])
+      .optional()
+      .describe("Filter by resolved type"),
     fileKey: fileKeyField,
   }),
 
@@ -1303,15 +1367,20 @@ export const toolInputSchemas = {
   }),
 } as const;
 
+/** Core + completeness schemas for RPC validation. */
+export const allToolInputSchemas: Record<string, z.ZodTypeAny> = {
+  ...(toolInputSchemas as unknown as Record<string, z.ZodTypeAny>),
+  ...completenessSchemas,
+};
+
 type ToolName = keyof typeof toolInputSchemas;
 
 /**
  * Maps the RPC wire format { tool, nodeIds?, params? } to each tool's
- * expected input shape. Typed as Record<ToolName, ...> so adding a schema
- * without a mapper is a compile error.
+ * expected input shape.
  */
 const rpcToArgs: Record<
-  ToolName,
+  string,
   (nodeIds?: string[], params?: Record<string, unknown>) => unknown
 > = {
   get_document: (_nodeIds, params) => ({ ...params }),
@@ -1338,6 +1407,7 @@ const rpcToArgs: Record<
     nodeId: (params?.nodeId as string | undefined) ?? nodeIds?.[0],
   }),
   import_variables: (_nodeIds, params) => ({ ...params }),
+  ...completenessRpcToArgs,
   get_screenshot: (nodeIds, params) => ({ nodeIds, ...params }),
   set_node_visibility: (_nodeIds, params) => ({ ...params }),
   set_text_content: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),
@@ -1419,12 +1489,11 @@ export function validateRpc(
   nodeIds?: string[],
   params?: Record<string, unknown>
 ): RpcValidation {
-  if (!(tool in toolInputSchemas)) return { error: null };
+  if (!(tool in allToolInputSchemas)) return { error: null };
 
-  const name = tool as ToolName;
-  const result = toolInputSchemas[name].safeParse(
-    rpcToArgs[name](nodeIds, params)
-  );
+  const name = tool;
+  const mapper = rpcToArgs[name] ?? ((_n, p) => ({ ...p }));
+  const result = allToolInputSchemas[name].safeParse(mapper(nodeIds, params));
   if (!result.success) {
     return { error: result.error.issues[0].message };
   }

@@ -101,6 +101,12 @@ type SerializedNode = {
   styles?: SerializedStyles;
   children?: SerializedNode[];
   childCount?: number;
+  /** Variables bound on this node (Plugin boundVariables). */
+  boundVariables?: unknown;
+  /** Explicit collection→mode map when set on the node. */
+  explicitVariableModes?: unknown;
+  /** Resolved modes including inherited. */
+  resolvedVariableModes?: unknown;
 };
 
 const isMixed = (value: unknown): value is symbol => typeof value === "symbol";
@@ -367,6 +373,11 @@ const serializeStyles = (node: SceneNode): SerializedStyles => {
 };
 
 export const serializeNode = (node: SceneNode): SerializedNode => {
+  const withVars = node as SceneNode & {
+    boundVariables?: unknown;
+    explicitVariableModes?: unknown;
+    resolvedVariableModes?: unknown;
+  };
   const base: SerializedNode = {
     id: node.id,
     name: node.name,
@@ -374,6 +385,16 @@ export const serializeNode = (node: SceneNode): SerializedNode => {
     bounds: getBounds(node),
     styles: serializeStyles(node),
   };
+
+  if (withVars.boundVariables) {
+    base.boundVariables = withVars.boundVariables;
+  }
+  if (withVars.explicitVariableModes) {
+    base.explicitVariableModes = withVars.explicitVariableModes;
+  }
+  if (withVars.resolvedVariableModes) {
+    base.resolvedVariableModes = withVars.resolvedVariableModes;
+  }
 
   if (node.type === "TEXT") {
     return serializeText(node, base);
