@@ -38,6 +38,313 @@ const createHexColorSchema = () =>
       /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/,
       "Color must be a hex value like '#FFAA00'"
     );
+
+const fileKeyField = z
+  .string()
+  .optional()
+  .describe(
+    "The fileKey of the Figma file to query. Required when multiple files are connected. Use list_files to see connected files."
+  );
+
+/**
+ * Hex colors for variables — also accepts #RRGGBBAA.
+ */
+const createVariableHexColorSchema = () =>
+  z
+    .string()
+    .regex(
+      /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/,
+      "Color must be a hex value like '#FFAA00' or '#FFAA00CC'"
+    );
+
+const variableResolvedType = z.enum(["COLOR", "FLOAT", "STRING", "BOOLEAN"]);
+
+const variableAliasValue = z.object({
+  type: z.literal("VARIABLE_ALIAS"),
+  id: z.string().min(1).describe("ID of the aliased variable"),
+});
+
+const variableRgbaValue = z.object({
+  r: z.number().min(0).max(1),
+  g: z.number().min(0).max(1),
+  b: z.number().min(0).max(1),
+  a: z.number().min(0).max(1).optional(),
+});
+
+/** Wire value for set/upsert/import. Plugin coerces hex → Figma RGBA. */
+export const variableValueInput = z.union([
+  createVariableHexColorSchema(),
+  z.number(),
+  z.boolean(),
+  z.string(),
+  variableRgbaValue,
+  z.object({
+    type: z.literal("COLOR"),
+    hex: createVariableHexColorSchema(),
+    a: z.number().min(0).max(1).optional(),
+  }),
+  z
+    .object({
+      type: z.literal("COLOR"),
+      r: z.number().min(0).max(1),
+      g: z.number().min(0).max(1),
+      b: z.number().min(0).max(1),
+      a: z.number().min(0).max(1).optional(),
+    }),
+  variableAliasValue,
+]);
+
+const variableScope = z.enum([
+  "ALL_SCOPES",
+  "TEXT_CONTENT",
+  "CORNER_RADIUS",
+  "WIDTH_HEIGHT",
+  "GAP",
+  "ALL_FILLS",
+  "FRAME_FILL",
+  "SHAPE_FILL",
+  "TEXT_FILL",
+  "STROKE_COLOR",
+  "STROKE_FLOAT",
+  "EFFECT_FLOAT",
+  "EFFECT_COLOR",
+  "OPACITY",
+  "FONT_FAMILY",
+  "FONT_STYLE",
+  "FONT_WEIGHT",
+  "FONT_SIZE",
+  "LINE_HEIGHT",
+  "LETTER_SPACING",
+  "PARAGRAPH_SPACING",
+  "PARAGRAPH_INDENT",
+]);
+
+const variableCodeSyntax = z.object({
+  WEB: z.string().optional(),
+  ANDROID: z.string().optional(),
+  iOS: z.string().optional(),
+});
+
+const bindableNodeField = z.enum([
+  "height",
+  "width",
+  "characters",
+  "itemSpacing",
+  "paddingLeft",
+  "paddingRight",
+  "paddingTop",
+  "paddingBottom",
+  "visible",
+  "cornerRadius",
+  "topLeftRadius",
+  "topRightRadius",
+  "bottomLeftRadius",
+  "bottomRightRadius",
+  "minWidth",
+  "maxWidth",
+  "minHeight",
+  "maxHeight",
+  "counterAxisSpacing",
+  "strokeWeight",
+  "strokeTopWeight",
+  "strokeRightWeight",
+  "strokeBottomWeight",
+  "strokeLeftWeight",
+  "opacity",
+  "gridRowGap",
+  "gridColumnGap",
+  "fontFamily",
+  "fontSize",
+  "fontStyle",
+  "fontWeight",
+  "letterSpacing",
+  "lineHeight",
+  "paragraphSpacing",
+  "paragraphIndent",
+  "fills",
+  "strokes",
+]);
+
+export const upsertVariableCollectionInput = z.object({
+  name: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Collection name. Required when creating. When collectionId is set, renames the collection."
+    ),
+  collectionId: z
+    .string()
+    .optional()
+    .describe("Existing collection ID to update. Omit to upsert by name."),
+  renameTo: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Optional explicit rename (overrides name when updating)"),
+  modes: z
+    .array(z.string().min(1))
+    .optional()
+    .describe(
+      "Mode names to ensure exist. On create, the first name renames the default mode; further names are added."
+    ),
+  hiddenFromPublishing: z
+    .boolean()
+    .optional()
+    .describe("Hide collection when publishing as a library"),
+  fileKey: fileKeyField,
+});
+
+export const deleteVariableCollectionInput = z.object({
+  collectionId: z.string().min(1).describe("Collection ID to delete"),
+  confirm: z.boolean().describe("Must be true to confirm deletion"),
+  fileKey: fileKeyField,
+});
+
+export const addVariableModeInput = z.object({
+  collectionId: z.string().min(1).describe("Collection to add a mode to"),
+  name: z.string().min(1).describe("New mode name"),
+  fileKey: fileKeyField,
+});
+
+export const renameVariableModeInput = z.object({
+  collectionId: z.string().min(1).describe("Collection that owns the mode"),
+  modeId: z.string().min(1).describe("Mode ID to rename"),
+  name: z.string().min(1).describe("New mode name"),
+  fileKey: fileKeyField,
+});
+
+export const removeVariableModeInput = z.object({
+  collectionId: z.string().min(1).describe("Collection that owns the mode"),
+  modeId: z.string().min(1).describe("Mode ID to remove"),
+  confirm: z.boolean().describe("Must be true to confirm deletion"),
+  fileKey: fileKeyField,
+});
+
+export const upsertVariableInput = z.object({
+  name: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Variable name (supports groups with '/', e.g. 'color/bg/primary'). Required when creating."
+    ),
+  variableId: z
+    .string()
+    .optional()
+    .describe("Existing variable ID to update. Omit to upsert by name in collection."),
+  collectionId: z
+    .string()
+    .optional()
+    .describe("Collection ID (required when creating / upserting by name)"),
+  resolvedType: variableResolvedType
+    .optional()
+    .describe("COLOR | FLOAT | STRING | BOOLEAN. Required when creating."),
+  description: z.string().optional().describe("Optional description"),
+  scopes: z
+    .array(variableScope)
+    .optional()
+    .describe("UI scopes where this variable appears in pickers"),
+  hiddenFromPublishing: z.boolean().optional(),
+  codeSyntax: variableCodeSyntax.optional(),
+  valuesByMode: z
+    .record(variableValueInput)
+    .optional()
+    .describe(
+      "Map of modeId or modeName → value. COLOR: hex '#RRGGBB'/'#RRGGBBAA' or {r,g,b,a}. Alias: {type:'VARIABLE_ALIAS', id}."
+    ),
+  fileKey: fileKeyField,
+});
+
+export const setVariableValuesInput = z.object({
+  variableId: z.string().min(1).describe("Variable ID"),
+  values: z
+    .array(
+      z
+        .object({
+          modeId: z.string().optional().describe("Mode ID"),
+          modeName: z.string().optional().describe("Mode name (alternative to modeId)"),
+          value: variableValueInput.describe("Value for this mode"),
+        })
+        .refine((v) => v.modeId !== undefined || v.modeName !== undefined, {
+          message: "modeId or modeName is required",
+        })
+    )
+    .min(1)
+    .describe("Per-mode values to set"),
+  fileKey: fileKeyField,
+});
+
+export const deleteVariableInput = z.object({
+  variableId: z.string().min(1).describe("Variable ID to delete"),
+  confirm: z.boolean().describe("Must be true to confirm deletion"),
+  fileKey: fileKeyField,
+});
+
+export const bindVariableInput = z.object({
+  nodeId: createFigmaNodeIdSchema().describe("Node to bind"),
+  field: bindableNodeField.describe(
+    "Node field (e.g. cornerRadius, itemSpacing) or fills/strokes for COLOR paints"
+  ),
+  variableId: z.string().min(1).describe("Variable ID to bind"),
+  paintIndex: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe("For fills/strokes: paint index (default 0)"),
+  fileKey: fileKeyField,
+});
+
+export const unbindVariableInput = z.object({
+  nodeId: createFigmaNodeIdSchema().describe("Node to unbind"),
+  field: bindableNodeField.describe("Field to unbind"),
+  paintIndex: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe("For fills/strokes: paint index (default 0)"),
+  fileKey: fileKeyField,
+});
+
+export const importVariablesInput = z.object({
+  collections: z
+    .array(
+      z.object({
+        name: z.string().min(1).describe("Collection name (match key for idempotency)"),
+        modes: z
+          .array(z.string().min(1))
+          .optional()
+          .describe(
+            "Mode names to ensure. First renames default mode on create. valuesByMode keys use these names."
+          ),
+        hiddenFromPublishing: z.boolean().optional(),
+        variables: z
+          .array(
+            z.object({
+              name: z.string().min(1).describe("Variable name (match key)"),
+              resolvedType: variableResolvedType,
+              description: z.string().optional(),
+              scopes: z.array(variableScope).optional(),
+              hiddenFromPublishing: z.boolean().optional(),
+              codeSyntax: variableCodeSyntax.optional(),
+              valuesByMode: z
+                .record(variableValueInput)
+                .describe("Map of modeName → value"),
+            })
+          )
+          .describe("Variables to create or update in this collection"),
+      })
+    )
+    .min(1)
+    .describe("Collections to import (idempotent by name)"),
+  dryRun: z
+    .boolean()
+    .optional()
+    .describe("When true, validate and return plan without mutating"),
+  fileKey: fileKeyField,
+});
 const textAlignHorizontal = z.enum(["LEFT", "CENTER", "RIGHT", "JUSTIFIED"]);
 const textAlignVertical = z.enum(["TOP", "CENTER", "BOTTOM"]);
 const textAutoResize = z.enum([
@@ -48,13 +355,6 @@ const textAutoResize = z.enum([
 ]);
 const shapeType = z.enum(["RECTANGLE", "ELLIPSE", "LINE"]);
 const imageScaleMode = z.enum(["FILL", "FIT"]);
-
-const fileKeyField = z
-  .string()
-  .optional()
-  .describe(
-    "The fileKey of the Figma file to query. Required when multiple files are connected. Use list_files to see connected files."
-  );
 
 const gradientStop = z.object({
   position: z
@@ -744,6 +1044,33 @@ export const toolInputSchemas = {
     fileKey: fileKeyField,
   }),
 
+  upsert_variable_collection: upsertVariableCollectionInput.refine(
+    (v) => v.name !== undefined || v.collectionId !== undefined,
+    "name or collectionId is required"
+  ),
+  delete_variable_collection: deleteVariableCollectionInput,
+  add_variable_mode: addVariableModeInput,
+  rename_variable_mode: renameVariableModeInput,
+  remove_variable_mode: removeVariableModeInput,
+  upsert_variable: upsertVariableInput
+    .refine((v) => v.variableId !== undefined || v.name !== undefined, {
+      message: "name or variableId is required",
+    })
+    .refine(
+      (v) =>
+        v.variableId !== undefined ||
+        (v.collectionId !== undefined && v.resolvedType !== undefined),
+      {
+        message:
+          "collectionId and resolvedType are required when creating (no variableId)",
+      }
+    ),
+  set_variable_values: setVariableValuesInput,
+  delete_variable: deleteVariableInput,
+  bind_variable: bindVariableInput,
+  unbind_variable: unbindVariableInput,
+  import_variables: importVariablesInput,
+
   get_screenshot: z.object({
     nodeIds: z
       .array(createFigmaNodeIdSchema())
@@ -994,6 +1321,23 @@ const rpcToArgs: Record<
   get_metadata: (_nodeIds, params) => ({ ...params }),
   get_design_context: (_nodeIds, params) => ({ ...params }),
   get_variable_defs: (_nodeIds, params) => ({ ...params }),
+  upsert_variable_collection: (_nodeIds, params) => ({ ...params }),
+  delete_variable_collection: (_nodeIds, params) => ({ ...params }),
+  add_variable_mode: (_nodeIds, params) => ({ ...params }),
+  rename_variable_mode: (_nodeIds, params) => ({ ...params }),
+  remove_variable_mode: (_nodeIds, params) => ({ ...params }),
+  upsert_variable: (_nodeIds, params) => ({ ...params }),
+  set_variable_values: (_nodeIds, params) => ({ ...params }),
+  delete_variable: (_nodeIds, params) => ({ ...params }),
+  bind_variable: (nodeIds, params) => ({
+    ...params,
+    nodeId: (params?.nodeId as string | undefined) ?? nodeIds?.[0],
+  }),
+  unbind_variable: (nodeIds, params) => ({
+    ...params,
+    nodeId: (params?.nodeId as string | undefined) ?? nodeIds?.[0],
+  }),
+  import_variables: (_nodeIds, params) => ({ ...params }),
   get_screenshot: (nodeIds, params) => ({ nodeIds, ...params }),
   set_node_visibility: (_nodeIds, params) => ({ ...params }),
   set_text_content: (nodeIds, params) => ({ ...params, nodeId: nodeIds?.[0] }),

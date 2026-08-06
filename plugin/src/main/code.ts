@@ -1,5 +1,9 @@
 import { serializeNode } from "./serializer";
 import { PLUGIN_BUILD_LABEL, PLUGIN_FEATURES, PLUGIN_VERSION } from "../version";
+import {
+  handleVariableRequest,
+  type VariableRequestType,
+} from "./variables";
 
 type RequestType =
   | "get_document"
@@ -40,7 +44,8 @@ type RequestType =
   | "remove_animation_style"
   | "apply_manual_keyframe_track"
   | "remove_manual_keyframe_track"
-  | "set_timeline_duration";
+  | "set_timeline_duration"
+  | VariableRequestType;
 
 type ServerRequestParams = Record<string, unknown> & {
   format?: "PNG" | "SVG" | "JPG" | "PDF";
@@ -380,6 +385,17 @@ const EDIT_REQUEST_TYPES = new Set<RequestType>([
   "apply_manual_keyframe_track",
   "remove_manual_keyframe_track",
   "set_timeline_duration",
+  "upsert_variable_collection",
+  "delete_variable_collection",
+  "add_variable_mode",
+  "rename_variable_mode",
+  "remove_variable_mode",
+  "upsert_variable",
+  "set_variable_values",
+  "delete_variable",
+  "bind_variable",
+  "unbind_variable",
+  "import_variables",
 ]);
 
 const requireEditorMode = (toolName: RequestType): void => {
@@ -2064,6 +2080,36 @@ const handleRequest = async (
             nodeId: node.id,
             timelines: node.timelines,
           },
+        };
+      }
+      case "upsert_variable_collection":
+      case "delete_variable_collection":
+      case "add_variable_mode":
+      case "rename_variable_mode":
+      case "remove_variable_mode":
+      case "upsert_variable":
+      case "set_variable_values":
+      case "delete_variable":
+      case "bind_variable":
+      case "unbind_variable":
+      case "import_variables": {
+        // validateRpc strips `nodeId` from params on the follower RPC path;
+        // restore it from request.nodeIds when missing (bind/unbind).
+        const params: Record<string, unknown> = {
+          ...(request.params ?? {}),
+        };
+        if (
+          typeof params.nodeId !== "string" &&
+          request.nodeIds &&
+          request.nodeIds[0]
+        ) {
+          params.nodeId = request.nodeIds[0];
+        }
+        const data = await handleVariableRequest(request.type, params);
+        return {
+          type: request.type,
+          requestId: request.requestId,
+          data,
         };
       }
       default:

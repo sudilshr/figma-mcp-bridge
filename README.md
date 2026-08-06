@@ -73,6 +73,14 @@ If you want to know more about how it works, read the [How it works](#how-it-wor
 | `get_metadata` | Get file name, pages, and current page info |
 | `get_design_context` | Get a depth-limited tree optimized for understanding design context |
 | `get_variable_defs` | Get all variable collections, modes, and values (design tokens) |
+| `upsert_variable_collection` | Create or update a variable collection (optional modes) |
+| `delete_variable_collection` | Delete a collection (`confirm: true` required) |
+| `add_variable_mode` / `rename_variable_mode` / `remove_variable_mode` | Manage modes (`remove` requires confirm) |
+| `upsert_variable` | Create or update COLOR/FLOAT/STRING/BOOLEAN variables + values |
+| `set_variable_values` | Set values for one or more modes on an existing variable |
+| `delete_variable` | Delete a variable (`confirm: true` required) |
+| `bind_variable` / `unbind_variable` | Bind variables to node fields or SOLID fills/strokes |
+| `import_variables` | Bulk idempotent import (match by collection/variable name) |
 | `get_screenshot` | Export nodes as PNG/SVG/JPG/PDF (base64-encoded) |
 | `save_screenshots` | Export and save screenshots directly to the local filesystem |
 | `get_motion_styles` | List all available animation presets (beta) |
@@ -113,7 +121,7 @@ All tools accept an optional `fileKey` parameter when multiple Figma files are c
 
 - Edit tools work only when the plugin is opened in Figma's design editor (Dev Mode is read-only — they will return a clear error there).
 - The current user must have permission to edit the target file.
-- `delete_nodes` is intentionally gated behind `confirm: true`.
+- `delete_nodes`, `delete_variable`, `delete_variable_collection`, and `remove_variable_mode` are gated behind `confirm: true`.
 - Text edits automatically load the fonts currently used by the target text node before applying the new content.
 - New text nodes default to `Inter Regular` unless a font is provided.
 - `create_image` reads local paths relative to the MCP server working directory unless you pass an absolute path.
@@ -122,12 +130,12 @@ All tools accept an optional `fileKey` parameter when multiple Figma files are c
 
 With the current write surface, an agent can build a basic slide deck in a new empty Figma file: create slide frames, style titles and body copy, lay out rectangles/ellipses/lines for cards and dividers, duplicate slide templates, reparent content into the right frame, and adjust common geometry/visual properties — including solid/gradient paints, shadows and blurs, stroke geometry, and auto-layout configuration.
 
-Component promote + instance create are supported (`create_component`, `create_component_from_node`, `create_components_from_nodes`, `create_instance`). Still not supported: component sets/variants authoring, variables/styles authoring, per-segment text styling, and vector boolean operations.
+Component promote + instance create are supported (`create_component`, `create_component_from_node`, `create_components_from_nodes`, `create_instance`). Variable authoring + binding is supported (see below). Still not supported: component sets/variants authoring, paint/text/effect **style** authoring, per-segment text styling, and vector boolean operations.
 
 
 ### Plugin version in UI
 
-The plugin panel shows **`v0.1.2+components`** (window title + badge). If you still see no version stamp / an older build, re-import the plugin from `plugin/manifest.json` after `npm run build` in `plugin/`.
+The plugin panel shows **`v0.1.3+variables`** (window title + badge). If you still see no version stamp / an older build, re-import the plugin from `plugin/manifest.json` after `npm run build` in `plugin/`.
 
 ### Components (this fork)
 
@@ -141,6 +149,133 @@ Notes:
 - `INSTANCE` and `COMPONENT_SET` cannot be promoted — detach instances first if needed.
 - Nodes that are already `COMPONENT` are left alone and reported as `alreadyComponent: true`.
 - Requires the plugin open in the **design editor** (not Dev Mode), same as other write tools.
+
+### Variables (this fork)
+
+Write tools use the Figma Plugin Variables API (`createVariableCollection`, `createVariable`, `setValueForMode`, `setBoundVariable`, `setBoundVariableForPaint`). Read support via `get_variable_defs` is unchanged.
+
+Supported resolved types: **`COLOR`**, **`FLOAT`**, **`STRING`**, **`BOOLEAN`**.
+
+#### Colour wire format
+
+COLOR values accept:
+
+- Hex: `#RGB`, `#RRGGBB`, `#RRGGBBAA` (converted to Figma RGBA channels `0–1`)
+- Object: `{ r, g, b, a? }` with channels already in `0–1`
+- Alias: `{ "type": "VARIABLE_ALIAS", "id": "VariableID:…" }`
+
+#### Tool schemas (summary)
+
+| Tool | Key inputs | Returns |
+|------|------------|---------|
+| `upsert_variable_collection` | `name` and/or `collectionId`, optional `modes[]`, `hiddenFromPublishing` | `{ created, collection: { id, name, modes[{modeId,name}], variableIds } }` |
+| `delete_variable_collection` | `collectionId`, `confirm: true` | `{ deleted, collection }` |
+| `add_variable_mode` | `collectionId`, `name` | `{ created, modeId, name, collection }` |
+| `rename_variable_mode` | `collectionId`, `modeId`, `name` | `{ modeId, name, collection }` |
+| `remove_variable_mode` | `collectionId`, `modeId`, `confirm: true` | `{ removed, collection }` |
+| `upsert_variable` | `name`+`collectionId`+`resolvedType` **or** `variableId`; optional `valuesByMode`, `scopes`, `codeSyntax` | `{ created, variable: { id, name, resolvedType, valuesByMode }, collection.modes }` |
+| `set_variable_values` | `variableId`, `values: [{ modeId\|modeName, value }]` | `{ variable, updated[] }` |
+| `delete_variable` | `variableId`, `confirm: true` | `{ deleted, variable }` |
+| `bind_variable` | `nodeId`, `field`, `variableId`, optional `paintIndex` | `{ nodeId, field, variableId, bound }` |
+| `unbind_variable` | `nodeId`, `field`, optional `paintIndex` | `{ nodeId, field, bound: false }` |
+| `import_variables` | `collections[{ name, modes?, variables[{ name, resolvedType, valuesByMode }] }]`, optional `dryRun` | IDs for created/updated collections & variables |
+
+Bindable `field` values include geometry/layout (`width`, `height`, `itemSpacing`, `padding*`, `cornerRadius`, `opacity`, …), text (`fontSize`, `fontFamily`, …), and paints (`fills` / `strokes` — COLOR variables on SOLID paints only).
+
+#### Examples
+
+**Create a primitives collection with Light/Dark modes:**
+
+```json
+{
+  "name": "Continuity/Primitives",
+  "modes": ["Light", "Dark"]
+}
+```
+
+**Upsert a colour + spacing token:**
+
+```json
+{
+  "name": "color/bg/primary",
+  "collectionId": "VariableCollectionId:…",
+  "resolvedType": "COLOR",
+  "valuesByMode": {
+    "Light": "#FFFFFF",
+    "Dark": "#0B0B0B"
+  },
+  "scopes": ["ALL_FILLS"]
+}
+```
+
+```json
+{
+  "name": "space/4",
+  "collectionId": "VariableCollectionId:…",
+  "resolvedType": "FLOAT",
+  "valuesByMode": { "Light": 16, "Dark": 16 },
+  "scopes": ["GAP", "WIDTH_HEIGHT"]
+}
+```
+
+**Bind radius / fill without duplicating variables:**
+
+```json
+{
+  "nodeId": "12:34",
+  "field": "cornerRadius",
+  "variableId": "VariableID:…"
+}
+```
+
+```json
+{
+  "nodeId": "12:34",
+  "field": "fills",
+  "variableId": "VariableID:…",
+  "paintIndex": 0
+}
+```
+
+**Bulk idempotent import (re-run safe):**
+
+```json
+{
+  "collections": [
+    {
+      "name": "Continuity/Primitives",
+      "modes": ["Light", "Dark"],
+      "variables": [
+        {
+          "name": "color/bg/primary",
+          "resolvedType": "COLOR",
+          "valuesByMode": { "Light": "#FFFFFF", "Dark": "#0B0B0B" }
+        },
+        {
+          "name": "space/4",
+          "resolvedType": "FLOAT",
+          "valuesByMode": { "Light": 16, "Dark": 16 }
+        },
+        {
+          "name": "radius/md",
+          "resolvedType": "FLOAT",
+          "valuesByMode": { "Light": 8, "Dark": 8 }
+        }
+      ]
+    }
+  ]
+}
+```
+
+Matching is by **collection name** and **variable name**. Existing tokens are updated; missing modes are added; types cannot change (clear error). Use `dryRun: true` to preview the plan. Re-import does not create duplicates.
+
+#### Tests
+
+```bash
+cd server && npm test
+```
+
+Covers hex→RGBA conversion, type coercion failures, mode resolution, idempotent import planning, deletion confirmation schemas, and bind field validation.
 
 ## Local development
 
